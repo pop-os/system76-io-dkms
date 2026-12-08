@@ -40,6 +40,7 @@
 #define CMD_LED_INDEX_LAYER	0xF0
 #define CMD_LED_GET_MODE	15
 #define CMD_LED_SET_MODE	16
+#define CMD_LED_SAVE		18
 #define CMD_FAN_TACH		22
 
 struct thelio_io_led {
@@ -356,6 +357,8 @@ static int thelio_io_led_set(struct led_classdev *led, enum led_brightness value
 
 	mutex_lock(&thelio_io->mutex);
 	ret = send_usb_cmd(thelio_io, CMD_LED_SET_VALUE, CMD_LED_INDEX_LAYER + data->index + 1, value, 0);
+	if (ret >= 0)
+		ret = send_usb_cmd(thelio_io, CMD_LED_SAVE, 0, 0, 0);
 	mutex_unlock(&thelio_io->mutex);
 
 	return ret;
@@ -410,6 +413,8 @@ static ssize_t thelio_io_led_mode_store(
 
 	mutex_lock(&thelio_io->mutex);
 	ret = send_usb_cmd(thelio_io, CMD_LED_SET_MODE, data->index + 1, val, 0);
+	if (ret >= 0)
+		ret = send_usb_cmd(thelio_io, CMD_LED_SAVE, 0, 0, 0);
 	mutex_unlock(&thelio_io->mutex);
 
 	if (ret < 0)
