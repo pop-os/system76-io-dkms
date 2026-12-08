@@ -477,7 +477,6 @@ static int thelio_io_probe(struct hid_device *hdev, const struct hid_device_id *
 		thelio_io->leds[2].cdev.name = "system76_thelio_io::button_on";
 		for (int i = 0; i < 3; i++) {
 			thelio_io->leds[i].index = i;
-			thelio_io->leds[i].cdev.flags = LED_CORE_SUSPENDRESUME;
 			thelio_io->leds[i].cdev.brightness_get = thelio_io_led_get;
 			thelio_io->leds[i].cdev.brightness_set_blocking = thelio_io_led_set;
 			thelio_io->leds[i].cdev.groups = thelio_io_led_mode_groups;
