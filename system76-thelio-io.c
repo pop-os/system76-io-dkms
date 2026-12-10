@@ -357,8 +357,6 @@ static int thelio_io_led_set(struct led_classdev *led, enum led_brightness value
 
 	mutex_lock(&thelio_io->mutex);
 	ret = send_usb_cmd(thelio_io, CMD_LED_SET_VALUE, CMD_LED_INDEX_LAYER + data->index + 1, value, 0);
-	if (ret >= 0)
-		ret = send_usb_cmd(thelio_io, CMD_LED_SAVE, 0, 0, 0);
 	mutex_unlock(&thelio_io->mutex);
 
 	return ret;
@@ -413,8 +411,6 @@ static ssize_t thelio_io_led_mode_store(
 
 	mutex_lock(&thelio_io->mutex);
 	ret = send_usb_cmd(thelio_io, CMD_LED_SET_MODE, data->index + 1, val, 0);
-	if (ret >= 0)
-		ret = send_usb_cmd(thelio_io, CMD_LED_SAVE, 0, 0, 0);
 	mutex_unlock(&thelio_io->mutex);
 
 	if (ret < 0)
@@ -432,8 +428,48 @@ static struct device_attribute dev_attr_thelio_io_led_mode = {
 	.store = thelio_io_led_mode_store,
 };
 
+static ssize_t thelio_io_led_save_store(
+	struct device *dev,
+	struct device_attribute *dev_attr,
+	const char *buf,
+	size_t size)
+{
+	struct led_classdev *led;
+	struct thelio_io_device *thelio_io;
+	struct thelio_io_led *data;
+	unsigned int val;
+	int ret;
+
+	led = dev_get_drvdata(dev);
+	data = container_of(led, struct thelio_io_led, cdev);
+	thelio_io = container_of(data, struct thelio_io_device, leds[data->index]);
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val != 1)
+		return -EINVAL;
+
+	mutex_lock(&thelio_io->mutex);
+	ret = send_usb_cmd(thelio_io, CMD_LED_SAVE, 0, 0, 0);
+	mutex_unlock(&thelio_io->mutex);
+
+	if (ret < 0)
+		return ret;
+
+	return size;
+}
+
+static struct device_attribute dev_attr_thelio_io_led_save = {
+	.attr = {
+		.name = "save",
+		.mode = 0200,
+	},
+	.store = thelio_io_led_save_store,
+};
+
 static struct attribute *thelio_io_led_mode_attrs[] = {
 	&dev_attr_thelio_io_led_mode.attr,
+	&dev_attr_thelio_io_led_save.attr,
 	NULL,
 };
 
