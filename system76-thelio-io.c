@@ -18,11 +18,13 @@
 #include <linux/hid.h>
 #include <linux/hwmon.h>
 #include <linux/kernel.h>
+#include <linux/leds.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/suspend.h>
 #include <linux/types.h>
+#include <linux/version.h>
 
 #define BUFFER_SIZE	32
 #define REQ_TIMEOUT	300
@@ -33,8 +35,18 @@
 
 #define CMD_FAN_GET		7
 #define CMD_FAN_SET		8
+#define CMD_LED_GET_VALUE	11
+#define CMD_LED_SET_VALUE	12
+#define CMD_LED_INDEX_LAYER	0xF0
+#define CMD_LED_GET_MODE	15
 #define CMD_LED_SET_MODE	16
+#define CMD_LED_SAVE		18
 #define CMD_FAN_TACH		22
+
+struct thelio_io_led {
+	struct led_classdev cdev;
+	int index;
+};
 
 struct thelio_io_device {
 	struct hid_device *hdev;
@@ -42,6 +54,7 @@ struct thelio_io_device {
 #ifdef CONFIG_PM_SLEEP
 	struct notifier_block pm_notifier;
 #endif
+	struct thelio_io_led leds[3];
 	struct completion wait_input_report;
 	struct mutex mutex; /* whenever buffer is used, lock before send_usb_cmd */
 	u8 *buffer;
@@ -316,6 +329,152 @@ static int thelio_io_pm(struct notifier_block *nb, unsigned long action, void *d
 }
 #endif
 
+static enum led_brightness thelio_io_led_get(struct led_classdev *led)
+{
+	struct thelio_io_device *thelio_io;
+	struct thelio_io_led *data;
+	int ret;
+
+	data = container_of(led, struct thelio_io_led, cdev);
+	thelio_io = container_of(data, struct thelio_io_device, leds[data->index]);
+
+	ret = get_data(thelio_io, CMD_LED_GET_VALUE, CMD_LED_INDEX_LAYER + data->index + 1, false);
+	if (ret > 0) {
+		return (enum led_brightness)ret;
+	} else {
+		return LED_OFF;
+	}
+}
+
+static int thelio_io_led_set(struct led_classdev *led, enum led_brightness value)
+{
+	struct thelio_io_device *thelio_io;
+	struct thelio_io_led *data;
+	int ret;
+
+	data = container_of(led, struct thelio_io_led, cdev);
+	thelio_io = container_of(data, struct thelio_io_device, leds[data->index]);
+
+	mutex_lock(&thelio_io->mutex);
+	ret = send_usb_cmd(thelio_io, CMD_LED_SET_VALUE, CMD_LED_INDEX_LAYER + data->index + 1, value, 0);
+	mutex_unlock(&thelio_io->mutex);
+
+	return ret;
+}
+
+static ssize_t thelio_io_led_mode_show(
+	struct device *dev,
+	struct device_attribute *dev_attr,
+	char *buf)
+{
+	struct led_classdev *led;
+	struct thelio_io_device *thelio_io;
+	struct thelio_io_led *data;
+	int ret;
+
+	led = dev_get_drvdata(dev);
+	data = container_of(led, struct thelio_io_led, cdev);
+	thelio_io = container_of(data, struct thelio_io_device, leds[data->index]);
+
+	ret = get_data(thelio_io, CMD_LED_GET_MODE, data->index + 1, false);
+	if (ret < 0)
+		return ret;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+	return sysfs_emit(buf, "%d\n", ret);
+#else
+	return sprintf(buf, "%d\n", ret);
+#endif
+}
+
+// Set the keyboard LED color
+static ssize_t thelio_io_led_mode_store(
+	struct device *dev,
+	struct device_attribute *dev_attr,
+	const char *buf,
+	size_t size)
+{
+	struct led_classdev *led;
+	struct thelio_io_device *thelio_io;
+	struct thelio_io_led *data;
+	unsigned int val;
+	int ret;
+
+	led = dev_get_drvdata(dev);
+	data = container_of(led, struct thelio_io_led, cdev);
+	thelio_io = container_of(data, struct thelio_io_device, leds[data->index]);
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 0xFF)
+		return -EINVAL;
+
+	mutex_lock(&thelio_io->mutex);
+	ret = send_usb_cmd(thelio_io, CMD_LED_SET_MODE, data->index + 1, val, 0);
+	mutex_unlock(&thelio_io->mutex);
+
+	if (ret < 0)
+		return ret;
+
+	return size;
+}
+
+static struct device_attribute dev_attr_thelio_io_led_mode = {
+	.attr = {
+		.name = "mode",
+		.mode = 0644,
+	},
+	.show = thelio_io_led_mode_show,
+	.store = thelio_io_led_mode_store,
+};
+
+static ssize_t thelio_io_led_save_store(
+	struct device *dev,
+	struct device_attribute *dev_attr,
+	const char *buf,
+	size_t size)
+{
+	struct led_classdev *led;
+	struct thelio_io_device *thelio_io;
+	struct thelio_io_led *data;
+	unsigned int val;
+	int ret;
+
+	led = dev_get_drvdata(dev);
+	data = container_of(led, struct thelio_io_led, cdev);
+	thelio_io = container_of(data, struct thelio_io_device, leds[data->index]);
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val != 1)
+		return -EINVAL;
+
+	mutex_lock(&thelio_io->mutex);
+	ret = send_usb_cmd(thelio_io, CMD_LED_SAVE, 0, 0, 0);
+	mutex_unlock(&thelio_io->mutex);
+
+	if (ret < 0)
+		return ret;
+
+	return size;
+}
+
+static struct device_attribute dev_attr_thelio_io_led_save = {
+	.attr = {
+		.name = "save",
+		.mode = 0200,
+	},
+	.store = thelio_io_led_save_store,
+};
+
+static struct attribute *thelio_io_led_mode_attrs[] = {
+	&dev_attr_thelio_io_led_mode.attr,
+	&dev_attr_thelio_io_led_save.attr,
+	NULL,
+};
+
+ATTRIBUTE_GROUPS(thelio_io_led_mode);
+
 static int thelio_io_probe(struct hid_device *hdev, const struct hid_device_id *id)
 {
 	struct thelio_io_device *thelio_io;
@@ -349,6 +508,22 @@ static int thelio_io_probe(struct hid_device *hdev, const struct hid_device_id *
 	hid_device_io_start(hdev);
 
 	if (hdev->maxcollection == 1 && hdev->collection[0].usage == 0xFF600061) {
+		thelio_io->leds[0].cdev.name = "system76_thelio_io::button_off";
+		thelio_io->leds[1].cdev.name = "system76_thelio_io::button_suspend";
+		thelio_io->leds[2].cdev.name = "system76_thelio_io::button_on";
+		for (int i = 0; i < 3; i++) {
+			thelio_io->leds[i].index = i;
+			thelio_io->leds[i].cdev.brightness_get = thelio_io_led_get;
+			thelio_io->leds[i].cdev.brightness_set_blocking = thelio_io_led_set;
+			thelio_io->leds[i].cdev.groups = thelio_io_led_mode_groups;
+			//TODO: read max brightness from device and skip registering on error
+			thelio_io->leds[i].cdev.max_brightness = 31;
+
+			ret = devm_led_classdev_register(&hdev->dev, &thelio_io->leds[i].cdev);
+			if (ret)
+				goto out_hw_close;
+		}
+
 		thelio_io->hwmon_dev = hwmon_device_register_with_info(&hdev->dev,
 								       "system76_thelio_io",
 								       thelio_io,
